@@ -128,7 +128,6 @@ pub fn recoger_ecosistema(es_demo: bool, ids: &[String]) -> Ecosistema {
             git_por_id.insert(
                 id.to_string(),
                 EstadoGit {
-                    ruta: PathBuf::from(format!("/Users/Shared/Developer/Personal/{id}")),
                     rama: "main".into(),
                     commit: hash.into(),
                     cambios: dirty,
@@ -447,12 +446,15 @@ fn contar_sql_rec(dir: &Path, total: &mut usize, depth: usize) {
 }
 
 fn estado_git(id: &str) -> Option<EstadoGit> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let candidatos = [
-        PathBuf::from(format!("/Users/Shared/Developer/Personal/{id}")),
-        PathBuf::from(&home).join(format!("Documents/Developer/Personal/{id}")),
-    ];
-    let ruta = candidatos.into_iter().find(|p| p.join("Cargo.toml").exists())?;
+    let ruta = directorio_dev_local(id)
+        .or_else(|| {
+            let m = directorio_gestionado(id);
+            if m.join("Cargo.toml").exists() {
+                Some(m)
+            } else {
+                None
+            }
+        })?;
 
     let status_out = Command::new("git")
         .args(["-C", &ruta.to_string_lossy(), "status", "--porcelain", "-b"])
@@ -484,7 +486,6 @@ fn estado_git(id: &str) -> Option<EstadoGit> {
         .unwrap_or_else(|| "sin commit".into());
 
     Some(EstadoGit {
-        ruta,
         rama,
         commit,
         cambios,
@@ -561,13 +562,131 @@ fn bateria_mac() -> Option<String> {
     None
 }
 
+fn directorio_dev_local(id: &str) -> Option<PathBuf> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let candidatos = [
+        PathBuf::from(format!("/Users/Shared/Developer/Personal/{id}")),
+        PathBuf::from(&home).join(format!("Documents/Developer/Personal/{id}")),
+    ];
+    candidatos
+        .into_iter()
+        .find(|p| p.join("Cargo.toml").exists())
+}
+
+fn directorio_gestionado(id: &str) -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home)
+        .join(".local/share/termi-os/src")
+        .join(id)
+}
+
+pub fn instalar_o_actualizar_app(
+    id: &str,
+    binario: &str,
+    repo: &str,
+    actualizar_git: bool,
+) -> Result<(String, Option<String>), String> {
+    if repo.is_empty() {
+        return Err("Esta herramienta no tiene repositorio Git configurado".into());
+    }
+
+    let (ruta_repo, es_gestionado) = if let Some(dev) = directorio_dev_local(id) {
+        (dev, false)
+    } else {
+        (directorio_gestionado(id), true)
+    };
+
+    if !ruta_repo.join("Cargo.toml").exists() {
+        if let Some(parent) = ruta_repo.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let url = if repo.starts_with("http://") || repo.starts_with("https://") {
+            repo.to_string()
+        } else {
+            format!("https://{repo}.git")
+        };
+        let out = Command::new("git")
+            .args([
+                "clone",
+                "--depth",
+                "1",
+                &url,
+                &ruta_repo.to_string_lossy(),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Falta `git`: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let msg = err.lines().last().unwrap_or("falló git clone").trim();
+            return Err(format!("git clone falló: {msg}"));
+        }
+    } else if es_gestionado && actualizar_git {
+        let _ = Command::new("git")
+            .args(["-C", &ruta_repo.to_string_lossy(), "pull", "--ff-only"])
+            .stdin(Stdio::null())
+            .output();
+    }
+
+    // Si la app tiene puente Go (como termi-chat), compilarlo e instalarlo también
+    let bridge_dir = ruta_repo.join("bridge");
+    if bridge_dir.join("go.mod").exists() {
+        let out_go = Command::new("go")
+            .args(["build", "-o", "../termi-chat-bridge", "."])
+            .env("CGO_ENABLED", "1")
+            .current_dir(&bridge_dir)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|_| {
+                "Falta `go` (necesario para compilar el puente WhatsApp/Telegram de termi-chat)"
+                    .to_string()
+            })?;
+        if !out_go.status.success() {
+            let err = String::from_utf8_lossy(&out_go.stderr);
+            let msg = err.lines().last().unwrap_or("falló go build").trim();
+            return Err(format!("Error compilando puente Go: {msg}"));
+        }
+        let bridge_src = ruta_repo.join("termi-chat-bridge");
+        if bridge_src.exists() {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let dest_dir = PathBuf::from(&home).join(".local/bin");
+            let _ = fs::create_dir_all(&dest_dir);
+            let bridge_dst = dest_dir.join("termi-chat-bridge");
+            if bridge_dst.exists() {
+                let _ = fs::remove_file(&bridge_dst);
+            }
+            fs::copy(&bridge_src, &bridge_dst)
+                .map_err(|e| format!("Error instalando termi-chat-bridge: {e}"))?;
+        }
+    }
+
+    compilar_e_instalar_app(&ruta_repo, binario)
+}
+
+pub fn desinstalar_app(binario: &str) -> Result<String, String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dest_dir = PathBuf::from(home).join(".local/bin");
+    let ruta = dest_dir.join(binario);
+    if !ruta.exists() {
+        return Err(format!("{binario} no está instalado en ~/.local/bin"));
+    }
+    fs::remove_file(&ruta).map_err(|e| format!("No se pudo eliminar {binario}: {e}"))?;
+    if binario == "termi-chat" {
+        let bridge = dest_dir.join("termi-chat-bridge");
+        if bridge.exists() {
+            let _ = fs::remove_file(&bridge);
+        }
+    }
+    Ok(format!("{binario} desinstalado ✔"))
+}
+
 pub fn compilar_e_instalar_app(ruta_repo: &Path, binario: &str) -> Result<(String, Option<String>), String> {
     let out = Command::new("cargo")
         .args(["build", "--release"])
         .current_dir(ruta_repo)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("No se pudo lanzar cargo: {e}"))?;
+        .map_err(|e| format!("No se pudo lanzar cargo (¿tienes Rust instalado?): {e}"))?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -583,14 +702,16 @@ pub fn compilar_e_instalar_app(ruta_repo: &Path, binario: &str) -> Result<(Strin
         return Err(format!("No se generó target/release/{binario}"));
     }
     let home = std::env::var("HOME").unwrap_or_default();
-    let destino = PathBuf::from(home).join(".local/bin").join(binario);
+    let dest_dir = PathBuf::from(home).join(".local/bin");
+    let _ = fs::create_dir_all(&dest_dir);
+    let destino = dest_dir.join(binario);
     if destino.exists() {
         let _ = fs::remove_file(&destino);
     }
     fs::copy(&origen, &destino).map_err(|e| format!("Error al instalar en ~/.local/bin: {e}"))?;
 
     let tam = tamano_binario(binario);
-    Ok((format!("{binario} compilado e instalado ✔"), tam))
+    Ok((format!("{binario} instalado ✔"), tam))
 }
 
 pub fn abrir_o_enfocar_tmux(ventana: &str, comando: &str) {

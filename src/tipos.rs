@@ -234,7 +234,6 @@ pub struct EstadoDev {
 
 #[derive(Debug, Clone)]
 pub struct EstadoGit {
-    pub ruta: PathBuf,
     pub rama: String,
     pub commit: String,
     pub cambios: usize,
@@ -256,11 +255,15 @@ pub struct Ecosistema {
 pub enum EventoBg {
     EcosistemaListo(Ecosistema),
     MusicaActualizada(EstadoMusica),
+    ProgresoBuild(String),
     CompilacionTerminada {
         id: String,
         ok: bool,
         mensaje: String,
         tamano: Option<String>,
+    },
+    LoteTerminado {
+        resumen: String,
     },
 }
 

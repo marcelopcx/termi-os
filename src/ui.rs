@@ -1176,7 +1176,13 @@ fn dibujar_detalle_app(f: &mut Frame, app: &mut App, area: Rect, p: &Paleta) {
         cab_cols[0],
     );
 
-    let abrir_lbl = " ▶ Abrir [⏎] ";
+    let inst = app.esta_instalada(&e.id);
+    let tiene_repo = !e.repo.is_empty();
+    let abrir_lbl = if inst || !tiene_repo {
+        " ▶ Abrir [⏎] "
+    } else {
+        " ↓ Instalar [⏎] "
+    };
     let tmux_lbl = if en_tmux {
         " ⇄ Ir a tmux [t] "
     } else {
@@ -1184,8 +1190,10 @@ fn dibujar_detalle_app(f: &mut Frame, app: &mut App, area: Rect, p: &Paleta) {
     };
     let comp_lbl = if compilando {
         " ↻ Compilando... "
+    } else if inst {
+        " ↻ Actualizar [u] "
     } else {
-        " ↻ Compilar [u] "
+        " ↓ Instalar [i] "
     };
 
     let aw = abrir_lbl.width() as u16;
@@ -1203,7 +1211,7 @@ fn dibujar_detalle_app(f: &mut Frame, app: &mut App, area: Rect, p: &Paleta) {
         tw,
         1,
     );
-    app.hit_compilar = if git.is_some() {
+    app.hit_compilar = if tiene_repo {
         Rect::new(
             cab_cols[1].x + cab_cols[1].width.saturating_sub(cw + 1),
             cab_cols[1].y + 2,
@@ -1218,10 +1226,10 @@ fn dibujar_detalle_app(f: &mut Frame, app: &mut App, area: Rect, p: &Paleta) {
         format!("{abrir_lbl} "),
         Style::default()
             .fg(p.acento_oscuro)
-            .bg(p.exito)
+            .bg(if inst || !tiene_repo { p.exito } else { p.cian })
             .add_modifier(Modifier::BOLD),
     ))];
-    if app.sistema.en_tmux {
+    if app.sistema.en_tmux && inst {
         btns.push(Line::from(Span::styled(
             format!("{tmux_lbl} "),
             Style::default()
@@ -1232,12 +1240,18 @@ fn dibujar_detalle_app(f: &mut Frame, app: &mut App, area: Rect, p: &Paleta) {
     } else {
         btns.push(Line::from(""));
     }
-    if git.is_some() {
+    if tiene_repo {
         btns.push(Line::from(Span::styled(
             format!("{comp_lbl} "),
             Style::default()
-                .fg(if compilando { p.acento_oscuro } else { p.texto })
-                .bg(if compilando { p.aviso } else { p.sel })
+                .fg(if compilando || !inst { p.acento_oscuro } else { p.texto })
+                .bg(if compilando {
+                    p.aviso
+                } else if !inst {
+                    p.cian
+                } else {
+                    p.sel
+                })
                 .add_modifier(Modifier::BOLD),
         )));
     }
@@ -1541,12 +1555,12 @@ fn dibujar_barra_inferior(f: &mut Frame, app: &App, area: Rect, p: &Paleta) {
             ("⏎/1-8", "Abrir"),
             ("t", "tmux"),
             ("w", "Ventanas"),
-            ("u", "Compilar"),
+            ("i/u", "Inst./Act."),
+            ("I", "Todas"),
             ("Esp.", "Música"),
             ("n/d", "App"),
             ("r", "Refrescar"),
             ("Tab", "Rápido"),
-            ("F2", "Tema"),
             ("?", "Ayuda"),
         ],
     };
@@ -1666,12 +1680,12 @@ fn dibujar_modal_ayuda(f: &mut Frame, area: Rect, p: &Paleta) {
         .split(inner);
 
     let atajos = [
-        ("Enter / 1-8", "Abrir la app seleccionada (o directa por número)"),
+        ("Enter / 1-8", "Abrir app seleccionada (o instalarla si falta)"),
         ("Tab", "Alternar entre Modo reducido (inline) y Centro de control"),
+        ("i / u / I / X", "Instalar-actualizar app / Instalar todas / Desinstalar"),
         ("w / x", "Cambiar entre Suite y Ventanas tmux / Cerrar ventana tmux"),
         ("t / ^T", "Abrir o enfocar la app en su ventana dedicada de tmux"),
         ("Espacio", "Pausar o reanudar termi-music en vivo (o abrirla)"),
-        ("u", "Compilar (--release) y reinstalar el binario de la app"),
         ("r / /", "Refrescar telemetría en vivo / Buscar en la suite"),
         ("n / d", "Añadir una herramienta propia / Quitar personalizada"),
         ("F2 / ? / Esc", "Cambiar tema (5 temas) / Ayuda / Salir"),

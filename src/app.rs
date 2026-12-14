@@ -1,7 +1,7 @@
 use crate::estado::{suite_termi, ConfigApp};
 use crate::sistema::{
-    alternar_pausa_musica, buscar_binario, cerrar_ventana_tmux, compilar_e_instalar_app,
-    info_sistema, recoger_ecosistema, tamano_binario, ventanas_tmux_detalle,
+    alternar_pausa_musica, buscar_binario, cerrar_ventana_tmux, desinstalar_app, info_sistema,
+    instalar_o_actualizar_app, recoger_ecosistema, tamano_binario, ventanas_tmux_detalle,
 };
 use crate::tipos::{
     AccionSalida, AppEntrada, ColorCategoria, Ecosistema, EventoBg, InfoSistema, Modo, PestanaIzq,
@@ -194,13 +194,18 @@ impl App {
                 EventoBg::MusicaActualizada(mus) => {
                     self.ecosistema.musica = mus;
                 }
+                EventoBg::ProgresoBuild(msg) => {
+                    self.toast(msg);
+                }
                 EventoBg::CompilacionTerminada {
                     id,
                     ok,
                     mensaje,
                     tamano,
                 } => {
-                    self.compilando_id = None;
+                    if self.compilando_id.as_deref() == Some(id.as_str()) {
+                        self.compilando_id = None;
+                    }
                     if ok {
                         if let Some(t) = tamano {
                             self.instaladas.insert(id.clone(), Some(t));
@@ -208,6 +213,11 @@ impl App {
                     }
                     self.ultimo_build = Some((id, ok, mensaje.clone()));
                     self.toast(mensaje);
+                }
+                EventoBg::LoteTerminado { resumen } => {
+                    self.compilando_id = None;
+                    self.toast(resumen);
+                    self.solicitar_telemetria();
                 }
             }
         }
@@ -280,6 +290,15 @@ impl App {
             } else {
                 format!("Lanzaría `{}`", app.comando)
             });
+            return;
+        }
+        if !self.esta_instalada(&app.id) && !app.repo.is_empty() {
+            if self.reducido {
+                self.accion_salida = AccionSalida::Ejecutar(format!("termi-os install {}", app.id));
+                self.salir = true;
+            } else {
+                self.instalar_o_actualizar_actual();
+            }
             return;
         }
         if en_tmux && self.sistema.en_tmux {
@@ -369,34 +388,40 @@ impl App {
         }
     }
 
-    pub fn compilar_actual(&mut self) {
+    pub fn instalar_o_actualizar_actual(&mut self) {
         if self.compilando_id.is_some() {
-            self.toast("Ya hay una compilación en curso...");
+            self.toast("Ya hay una instalación o compilación en curso...");
             return;
         }
         let Some(app) = self.seleccionada().cloned() else {
             return;
         };
-        let Some(git) = self.ecosistema.git_por_id.get(&app.id).cloned() else {
-            self.toast("No se encontró repo Rust local para esta herramienta");
+        if app.repo.is_empty() {
+            self.toast("Esta herramienta personalizada no tiene repo Git");
             return;
-        };
+        }
+        let instalada = self.esta_instalada(&app.id);
         if self.es_demo {
-            self.ultimo_build = Some((
-                app.id.clone(),
-                true,
-                format!("{} compilado e instalado ✔ (demo)", app.binario),
-            ));
-            self.toast(format!("{} compilado e instalado ✔ (demo)", app.binario));
+            let msg = format!(
+                "{} {} ✔ (demo)",
+                app.binario,
+                if instalada { "actualizado" } else { "instalado" }
+            );
+            self.ultimo_build = Some((app.id.clone(), true, msg.clone()));
+            self.toast(msg);
             return;
         }
         self.compilando_id = Some(app.id.clone());
-        self.toast(format!("Compilando {} (--release)...", app.binario));
+        self.toast(format!(
+            "{} {}...",
+            if instalada { "Actualizando" } else { "Instalando" },
+            app.binario
+        ));
         let tx = self.tx_bg.clone();
         let id = app.id;
         let bin = app.binario;
-        let ruta = git.ruta;
-        thread::spawn(move || match compilar_e_instalar_app(&ruta, &bin) {
+        let repo = app.repo;
+        thread::spawn(move || match instalar_o_actualizar_app(&id, &bin, &repo, true) {
             Ok((mensaje, tamano)) => {
                 let _ = tx.send(EventoBg::CompilacionTerminada {
                     id,
@@ -409,11 +434,90 @@ impl App {
                 let _ = tx.send(EventoBg::CompilacionTerminada {
                     id,
                     ok: false,
-                    mensaje: format!("Error compilando {bin}: {err}"),
+                    mensaje: format!("Error en {bin}: {err}"),
                     tamano: None,
                 });
             }
         });
+    }
+
+    pub fn instalar_faltantes(&mut self) {
+        if self.compilando_id.is_some() {
+            self.toast("Ya hay una instalación en curso...");
+            return;
+        }
+        let faltantes: Vec<AppEntrada> = self
+            .entradas
+            .iter()
+            .filter(|e| !e.repo.is_empty() && !self.esta_instalada(&e.id))
+            .cloned()
+            .collect();
+        if faltantes.is_empty() {
+            self.toast("Toda la familia termi-* ya está instalada ✔");
+            return;
+        }
+        if self.es_demo {
+            self.toast(format!("Instalaría {} apps faltantes (demo)", faltantes.len()));
+            return;
+        }
+        self.compilando_id = Some("__lote__".into());
+        let total = faltantes.len();
+        self.toast(format!("Instalando {total} componentes de termi-*..."));
+        let tx = self.tx_bg.clone();
+        thread::spawn(move || {
+            let mut ok_n = 0usize;
+            for (idx, app) in faltantes.into_iter().enumerate() {
+                let _ = tx.send(EventoBg::ProgresoBuild(format!(
+                    "Instalando ({}/{total}): {}...",
+                    idx + 1,
+                    app.binario
+                )));
+                match instalar_o_actualizar_app(&app.id, &app.binario, &app.repo, true) {
+                    Ok((mensaje, tamano)) => {
+                        ok_n += 1;
+                        let _ = tx.send(EventoBg::CompilacionTerminada {
+                            id: app.id,
+                            ok: true,
+                            mensaje,
+                            tamano,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = tx.send(EventoBg::CompilacionTerminada {
+                            id: app.id,
+                            ok: false,
+                            mensaje: format!("Error en {}: {err}", app.binario),
+                            tamano: None,
+                        });
+                    }
+                }
+            }
+            let _ = tx.send(EventoBg::LoteTerminado {
+                resumen: format!("Instalación completada: {ok_n}/{total} listas ✔"),
+            });
+        });
+    }
+
+    pub fn desinstalar_actual(&mut self) {
+        let Some(app) = self.seleccionada().cloned() else {
+            return;
+        };
+        if !self.esta_instalada(&app.id) {
+            self.toast(format!("{} no está instalado", app.binario));
+            return;
+        }
+        if self.es_demo {
+            self.toast(format!("Desinstalaría {} (demo)", app.binario));
+            return;
+        }
+        match desinstalar_app(&app.binario) {
+            Ok(msg) => {
+                self.instaladas.insert(app.id.clone(), None);
+                self.ultimo_build = Some((app.id, true, msg.clone()));
+                self.toast(msg);
+            }
+            Err(err) => self.toast(err),
+        }
     }
 
     pub fn manejar_tecla(&mut self, key: KeyEvent) {
@@ -537,9 +641,19 @@ impl App {
             KeyCode::Char(' ') => {
                 self.alternar_musica();
             }
-            KeyCode::Char('u') => {
+            KeyCode::Char('i') | KeyCode::Char('u') => {
                 if self.pestana == PestanaIzq::Suite {
-                    self.compilar_actual();
+                    self.instalar_o_actualizar_actual();
+                }
+            }
+            KeyCode::Char('I') => {
+                if self.pestana == PestanaIzq::Suite {
+                    self.instalar_faltantes();
+                }
+            }
+            KeyCode::Char('X') => {
+                if self.pestana == PestanaIzq::Suite {
+                    self.desinstalar_actual();
                 }
             }
             KeyCode::Char('x') => {
@@ -796,7 +910,7 @@ impl App {
                         return;
                     }
                     if contiene(self.hit_compilar, x, y) && self.pestana == PestanaIzq::Suite {
-                        self.compilar_actual();
+                        self.instalar_o_actualizar_actual();
                         return;
                     }
                     if self.pestana == PestanaIzq::VentanasTmux {

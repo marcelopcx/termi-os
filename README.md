@@ -1,10 +1,10 @@
 # Termi-OS
 
-Lanzador rápido y centro de control unificado para el ecosistema `termi-*`, hecho en Rust con `ratatui` para macOS y Linux.
+**Gestor de componentes, lanzador rápido y centro de control oficial de toda la familia `termi-*`**, hecho en Rust con `ratatui` para macOS y Linux.
 
-Combina dos modos alternables al instante con **`Tab`**: un **modo reducido inline** que aparece justo debajo de tu prompt sin borrar la terminal para abrir cualquier herramienta en menos de un segundo, y un **Centro de Control** a pantalla completa con telemetría real del ecosistema (música en vivo vía IPC `mpv`, estado de VPN, tareas pendientes en notas, proyectos API/SQL, gestor de ventanas `tmux`, estado Git y recompilación directa de cada app).
+Con instalar **solo `termi-os`** (por **Homebrew** o compilando desde fuente) puedes instalar el resto de herramientas de la familia `termi-*` —todas de una vez o únicamente las que necesites—, mantenerlas actualizadas, lanzarlas en menos de un segundo sin borrar tu terminal y supervisar todo el ecosistema desde un único panel.
 
-| Modo rápido inline (`Option+A`) | Centro de Control y telemetría en vivo |
+| Modo rápido inline (`Option+A`) | Centro de Control y gestor de componentes |
 |---|---|
 | ![Modo reducido inline sin borrar el historial de la terminal](docs/img/reducido.png) | ![Centro de Control con tarjetas en vivo y suite termi-*](docs/img/principal.png) |
 | **Gestor de ventanas `tmux`** | **Tema Catppuccin + estado Git y build** |
@@ -12,12 +12,22 @@ Combina dos modos alternables al instante con **`Tab`**: un **modo reducido inli
 
 ## Instalación
 
-### 1. Requisitos
+### Opción 1 · Homebrew (recomendado en macOS y Linux)
 
-- **Obligatorio**: Rust (`cargo`).
-- **Opcional**: `tmux` para abrir/enfocar ventanas dedicadas y usar el gestor de ventanas integrado.
+```bash
+brew install marcelopcx/termi/termi-os
+```
 
-### 2. Compilar e instalar
+O añadiendo el tap primero:
+
+```bash
+brew tap marcelopcx/termi
+brew install termi-os
+```
+
+### Opción 2 · Desde el código fuente
+
+Requiere Rust (`cargo`):
 
 ```bash
 git clone https://github.com/marcelopcx/termi-os.git
@@ -25,16 +35,46 @@ cd termi-os
 sh install.sh
 ```
 
-Esto instala el binario en `~/.local/bin/termi-os` (~960 KB).
+Esto instala `termi-os` en `~/.local/bin/termi-os` (~980 KB).
 
-### 3. Integrar con `Option+A` en tu shell
+## Instalar la familia `termi-*`
 
-Añade esta función en `~/.zshrc` para que `termi-os` (y `Option+A`) ejecute la app elegida directamente en tu terminal actual (conservando funciones como el `cd` automático de `termi-files`):
+Una vez instalado `termi-os`, él mismo se encarga de descargar, compilar e instalar cualquier componente en `~/.local/bin` (requiere `git` y `cargo`; solo `termi-chat` requiere además `go` para su puente WhatsApp/Telegram):
+
+```bash
+termi-os status                     # Ver los 8 componentes y cuáles están instalados
+termi-os install all                # Instalar TODA la familia termi-*
+termi-os install files api db       # Instalar solo los componentes que necesites
+termi-os update                     # Actualizar todos los componentes instalados
+termi-os update music db            # Actualizar solo los indicados
+termi-os remove vpn                 # Desinstalar un componente
+```
+
+También puedes instalar (`i`), instalar todos los faltantes (`I`), actualizar (`u`) o desinstalar (`X`) directamente desde la interfaz del **Centro de Control** (`Tab`).
+
+## La familia `termi-*`
+
+Todas las herramientas comparten estética truecolor en Rust (`ratatui`), 5 temas intercambiables (`F2`), soporte completo de teclado y ratón, y funcionan de forma independiente o coordinadas desde `termi-os`:
+
+| Herramienta | Categoría | Qué hace |
+|---|---|---|
+| **[termi-files](https://github.com/marcelopcx/termi-files)** | Archivos | Explorador de 3 paneles y doble panel (`F4`) con vista previa de código, imágenes y video HD en terminal, estado Git y `cd` automático al salir. |
+| **[termi-chat](https://github.com/marcelopcx/termi-chat)** | Chat | Cliente nativo de **WhatsApp y Telegram** para terminal con audioburbujas, fotos y video HD inline, respuestas citadas, selección múltiple y lectura manual. |
+| **[termi-mail](https://github.com/marcelopcx/termi-mail)** | Correo | Gestor de correo multi-cuenta IMAP/SMTP que respeta fielmente el HTML, tablas, imágenes inline, enlaces numerados y adjuntos. |
+| **[termi-music](https://github.com/marcelopcx/termi-music)** | Música | Reproductor de música y karaoke de texto grande multi-alfabeto (latín, japonés, coreano, chino, cirílico…) con YouTube Music, `mpv`, ecualizador, modo offline e importación de Apple Music / Spotify. |
+| **[termi-notes](https://github.com/marcelopcx/termi-notes)** | Notas | Gestor de notas Markdown en `~/Notes` con cuadernos, `#etiquetas`, checklists interactivas en vivo, nota diaria, editor integrado y Modo Zen. |
+| **[termi-api](https://github.com/marcelopcx/termi-api)** | APIs | Cliente REST estilo Postman con separación por proyectos, formato OpenCollection (`.yml`), entornos `{{variables}}`, editor JSON e importación/exportación cURL. |
+| **[termi-db](https://github.com/marcelopcx/termi-db)** | SQL | Cliente SQL estilo DBeaver (SQLite embebido, PostgreSQL y MySQL con TLS), explorador de tablas y scripts `.sql`, grid ordenable, exportación CSV/JSON y modo seguro solo lectura. |
+| **[termi-vpn](https://github.com/marcelopcx/termi-vpn)** | VPN | Gestor unificado de túneles **Tailscale**, **WireGuard**, **OpenVPN / AWS Client VPN** y VPNs macOS desde la terminal sin apps gráficas, con IP pública y peers en vivo. |
+
+## Integrar con `Option+A` en tu shell
+
+Añade esta función en `~/.zshrc` para invocar `termi-os` al instante con `Option+A` (o `os`) y ejecutar la herramienta elegida directamente en tu terminal actual:
 
 ```zsh
 function termi-os() {
   case "$1" in
-    -h|--help|-v|--version|--demo|--choose|--elegir)
+    -h|--help|-v|--version|--demo|--choose|--elegir|list|status|install|instalar|update|actualizar|remove|uninstall|quitar)
       ~/.local/bin/termi-os "$@"
       return
       ;;
@@ -53,31 +93,20 @@ zle -N _termi_os_widget
 bindkey '^[a' _termi_os_widget
 ```
 
-Si usas `tmux`, puedes enlazar `Option+A` también en `~/.tmux.conf`:
+Si usas `tmux`, enlaza `Option+A` en `~/.tmux.conf`:
 
 ```tmux
 bind -n M-a if -F '#{==:#{pane_current_command},zsh}' { send-keys C-u ' termi-os' Enter } { send-keys M-a }
 ```
 
-### 4. Uso desde la terminal
+## Dos modos: rápido inline y Centro de Control
 
-```bash
-termi-os              # Abre recordando tu último modo (reducido o centro de control)
-termi-os -c           # Fuerza el modo reducido inline (14 líneas bajo el prompt)
-termi-os -f           # Fuerza la vista completa del Centro de Control
-termi-os --demo       # Vista interactiva con datos de ejemplo
-```
-
-## Qué incluye
-
-- **Modo reducido inline (`-c`)**: renderiza en `Viewport::Inline` sin entrar en pantalla alterna, manteniendo visible tu terminal arriba. Escribe directamente para filtrar (`db`, `api`, `vpn`, `mail`…), navega con `↑`/`↓` o pulsa `1`–`8` para lanzar al instante.
-- **Centro de Control (`Tab` / `-f`)**:
-  - **4 tarjetas en vivo** recolectadas en segundo plano sin frenar el arranque: canción actual en `termi-music` (con pausa/reanudación en vivo por socket `mpv`), túneles activos en `termi-vpn`, conteo de notas y tareas `[ ]` en `~/Notes`, y resumen de proyectos API / conexiones BD / scripts `.sql`.
-  - **Gestor real de ventanas `tmux` (`w`)**: lista todas las ventanas abiertas con su proceso y carpeta actual; salta a cualquiera con `Enter` o ciérrala con `x`.
-  - **Salud Git y compilación integrada (`u`)**: muestra rama, commit y cambios sin commit de tus repos locales y compila/reinstala (`cargo build --release`) sin salir de `termi-os`.
-  - **Chuleta de atajos y herramientas propias (`n` / `d`)**: guarda atajos y herramientas personalizadas en `~/.config/termi-os/config.json`.
-- **Suite `termi-*` preconfigurada**: `termi-files`, `termi-chat`, `termi-mail`, `termi-music`, `termi-notes`, `termi-api`, `termi-db` y `termi-vpn`.
-- **Teclado, ratón y 5 temas truecolor (`F2`)**: OS Dark, Catppuccin Mocha, Tokyo Night, Gruvbox Dark y Nord.
+- **Modo reducido inline (`termi-os -c`, por defecto)**: ocupa 14 líneas justo debajo de tu prompt sin borrar el historial de la terminal. Escribe para filtrar (`db`, `api`, `vpn`, `mail`…), navega con `↑`/`↓` o pulsa `1`–`8` para lanzar directo. Si el componente aún no está instalado, `Enter` lo instala automáticamente.
+- **Centro de Control (`Tab` o `termi-os -f`)**:
+  - **4 tarjetas en vivo** recolectadas en segundo plano sin frenar el arranque: pista actual en `termi-music` (con pausa/reanudación directa con `Espacio` vía IPC `mpv`), túneles activos en `termi-vpn`, notas y tareas pendientes `[ ]` en `~/Notes`, y proyectos API / BD / scripts `.sql`.
+  - **Gestor de ventanas `tmux` (`w`)**: lista todas las ventanas abiertas con proceso y carpeta; salta con `Enter` o ciérrala con `x`.
+  - **Gestor de paquetes y salud Git (`i` / `u` / `I` / `X`)**: instala, actualiza o desinstala cualquier herramienta de la suite sin salir de `termi-os`, mostrando rama y estado Git.
+  - **Extensible (`n` / `d`)**: añade también tus propios scripts, conexiones SSH o TUIs en `~/.config/termi-os/config.json`.
 
 ## Atajos
 
@@ -88,7 +117,7 @@ Todo funciona también con ratón (clic en tarjetas, pestañas, lista y botones)
 | Tecla | Acción |
 |---|---|
 | Escribir texto | Filtrar apps en vivo por nombre, alias, categoría o descripción |
-| `Enter` / `1`–`8` | Abrir la app seleccionada (o directa por número con filtro vacío) |
+| `Enter` / `1`–`8` | Abrir la app seleccionada (o instalarla si falta) |
 | `↑` / `↓` (`Ctrl+P`/`N`) | Mover selección |
 | `Ctrl+T` | Abrir o enfocar la app en su ventana dedicada de `tmux` |
 | `Tab` | Cambiar al Centro de Control completo |
@@ -100,10 +129,10 @@ Todo funciona también con ratón (clic en tarjetas, pestañas, lista y botones)
 |---|---|
 | `Enter` / `1`–`8` | Abrir app seleccionada (o saltar a ventana en pestaña `tmux`) |
 | `Tab` | Volver al modo reducido inline |
+| `i` / `u` / `I` / `X` | Instalar o actualizar app / Instalar todas las faltantes / Desinstalar |
 | `w` | Alternar barra lateral entre **Suite `termi-*`** y **Ventanas `tmux`** |
 | `t` / `x` | Abrir o enfocar app en `tmux` / Cerrar ventana `tmux` |
 | `Espacio` | Pausar o reanudar `termi-music` en vivo (o abrirla) |
-| `u` | Compilar (`--release`) y reinstalar el binario de la app seleccionada |
 | `n` / `d` | Añadir herramienta personalizada / Quitar personalizada |
 | `/` / `r` | Buscar en la suite / Refrescar telemetría en vivo |
 | `F2` / `?` / `q` | Cambiar tema (5 temas) / Ayuda / Salir |
@@ -112,9 +141,11 @@ Todo funciona también con ratón (clic en tarjetas, pestañas, lista y botones)
 
 ![Arquitectura de Termi-OS](docs/diagramas/arquitectura.svg)
 
-`termi-os` usa un bucle dual de `ratatui`: `Viewport::Inline` para el lanzador rápido y pantalla alterna para el Centro de Control, permitiendo alternar entre ambos con `Tab` sin perder contexto. Las sondas del ecosistema (IPC `mpv`, `termi-vpn status`, escaneo de `~/Notes`, `~/sql`, `git status`, `tmux list-windows` y compilaciones `cargo`) se ejecutan en hilos en segundo plano y envían actualizaciones por canal `mpsc`.
+`termi-os` combina un bucle dual de `ratatui` (`Viewport::Inline` para el lanzador rápido y pantalla alterna para el Centro de Control) con un gestor de paquetes liviano que clona y compila los componentes elegidos en `~/.local/share/termi-os/src/` e instala los binarios en `~/.local/bin/` (detectando automáticamente repositorios locales si estás desarrollando). Las sondas del ecosistema se ejecutan en hilos en segundo plano vía `mpsc`.
 
 - **Configuración y herramientas propias**: `~/.config/termi-os/config.json`
+- **Código fuente gestionado**: `~/.local/share/termi-os/src/`
+- **Binarios instalados**: `~/.local/bin/`
 
 ## Licencia
 

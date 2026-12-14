@@ -5,8 +5,12 @@ mod tipos;
 mod ui;
 
 use crate::app::App;
-use crate::sistema::{abrir_o_enfocar_tmux, enfocar_ventana_tmux};
-use crate::tipos::AccionSalida;
+use crate::estado::suite_termi;
+use crate::sistema::{
+    abrir_o_enfocar_tmux, buscar_binario, desinstalar_app, enfocar_ventana_tmux,
+    instalar_o_actualizar_app, tamano_binario,
+};
+use crate::tipos::{AccionSalida, AppEntrada};
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
 use ratatui::crossterm::execute;
@@ -22,6 +26,35 @@ use std::time::Duration;
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    if let Some(first) = args.first().map(|s| s.as_str()) {
+        match first {
+            "list" | "status" => {
+                cli_listar();
+                return Ok(());
+            }
+            "install" | "instalar" => {
+                if !cli_instalar(&args[1..], false) {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            "update" | "actualizar" => {
+                if !cli_instalar(&args[1..], true) {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            "remove" | "uninstall" | "quitar" => {
+                if !cli_desinstalar(&args[1..]) {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
     let mut es_demo = false;
     let mut modo_choose = false;
     let mut forzar_reducido: Option<bool> = None;
@@ -33,16 +66,21 @@ fn main() -> io::Result<()> {
         match arg.as_str() {
             "-h" | "--help" => {
                 println!(
-                    "termi-os {} — Lanzador y centro de control para la suite termi-*\n\n\
-                     Uso:\n  \
-                     termi-os                 Abre el lanzador (recuerda tu último modo)\n  \
-                     termi-os -c, --compact   Abre en modo reducido inline (rápido, sin borrar pantalla)\n  \
-                     termi-os -f, --full      Abre en vista completa con detalles y chuleta de atajos\n  \
-                     termi-os --out-file=RUTA Escribe el comando elegido en RUTA (para wrapper shell)\n  \
-                     termi-os --choose        Renderiza en /dev/tty e imprime el comando en stdout\n  \
-                     termi-os --demo          Vista interactiva con datos de ejemplo\n\n\
-                     Dentro de termi-os pulsa [Tab] en cualquier momento para alternar entre\n\
-                     el modo reducido (inline) y la vista completa.",
+                    "termi-os {} — Gestor, lanzador y centro de control de la familia termi-*\n\n\
+                     Interfaz:\n  \
+                     termi-os                   Abre el lanzador (recuerda tu último modo)\n  \
+                     termi-os -c, --compact     Abre en modo reducido inline (sin borrar pantalla)\n  \
+                     termi-os -f, --full        Abre el Centro de Control completo\n  \
+                     termi-os --demo            Vista interactiva con datos de ejemplo\n\n\
+                     Gestión de componentes termi-*:\n  \
+                     termi-os status            Muestra las 8 herramientas y cuáles están instaladas\n  \
+                     termi-os install all       Instala toda la familia termi-* en ~/.local/bin\n  \
+                     termi-os install <apps..>  Instala solo las elegidas (ej. files api db)\n  \
+                     termi-os update [apps..]   Actualiza las instaladas o las indicadas\n  \
+                     termi-os remove <apps..>   Desinstala los binarios indicados\n\n\
+                     Integración shell:\n  \
+                     termi-os --out-file=RUTA   Escribe el comando elegido en RUTA (para wrapper shell)\n  \
+                     termi-os --choose          Renderiza en /dev/tty e imprime el comando en stdout",
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(());
@@ -107,6 +145,139 @@ fn main() -> io::Result<()> {
     }
 
     Ok(())
+}
+
+fn resolver_app<'a>(suite: &'a [AppEntrada], nombre: &str) -> Option<&'a AppEntrada> {
+    let q = nombre.trim().to_lowercase();
+    let con_prefijo = if q.starts_with("termi-") {
+        q.clone()
+    } else {
+        format!("termi-{q}")
+    };
+    suite.iter().find(|e| {
+        e.id.eq_ignore_ascii_case(&q)
+            || e.id.eq_ignore_ascii_case(&con_prefijo)
+            || e.comando.eq_ignore_ascii_case(&q)
+            || e.nombre.eq_ignore_ascii_case(&q)
+    })
+}
+
+fn cli_listar() {
+    let suite = suite_termi();
+    let mut instaladas = 0usize;
+    println!("Familia termi-* ({} componentes):\n", suite.len());
+    for app in &suite {
+        let est = match tamano_binario(&app.binario)
+            .or_else(|| buscar_binario(&app.binario).map(|_| "CLI".into()))
+        {
+            Some(tam) => {
+                instaladas += 1;
+                format!("● instalada ({tam:>6})")
+            }
+            None => "○ no instalada       ".into(),
+        };
+        println!(
+            "  {est}  {:<12}  [{:<8}]  https://{}",
+            app.id, app.categoria, app.repo
+        );
+    }
+    println!(
+        "\nInstaladas: {instaladas}/{}. Usa `termi-os install all` o `termi-os install <nombre>`.",
+        suite.len()
+    );
+}
+
+fn cli_instalar(objetivos: &[String], solo_actualizar: bool) -> bool {
+    let suite = suite_termi();
+    let lista: Vec<&AppEntrada> = if objetivos.is_empty() {
+        if solo_actualizar {
+            let inst: Vec<&AppEntrada> = suite
+                .iter()
+                .filter(|e| buscar_binario(&e.binario).is_some())
+                .collect();
+            if inst.is_empty() {
+                println!("No hay apps termi-* instaladas. Usa `termi-os install all` o `termi-os install <app>`.");
+                return true;
+            }
+            inst
+        } else {
+            eprintln!("Indica qué instalar: `termi-os install all` o `termi-os install files api db`");
+            return false;
+        }
+    } else if objetivos
+        .iter()
+        .any(|o| matches!(o.to_lowercase().as_str(), "all" | "todas" | "todo"))
+    {
+        suite.iter().collect()
+    } else {
+        let mut elegidas = Vec::new();
+        for obj in objetivos {
+            match resolver_app(&suite, obj) {
+                Some(app) => elegidas.push(app),
+                None => {
+                    eprintln!(
+                        "Componente desconocido: '{obj}'. Disponibles: files, chat, mail, music, notes, api, db, vpn (o 'all')."
+                    );
+                    return false;
+                }
+            }
+        }
+        elegidas
+    };
+
+    let total = lista.len();
+    let mut fallos = 0usize;
+    for (idx, app) in lista.iter().enumerate() {
+        let verbo = if solo_actualizar {
+            "Actualizando"
+        } else {
+            "Instalando"
+        };
+        println!("[{}/{total}] {verbo} {} ({})...", idx + 1, app.id, app.repo);
+        match instalar_o_actualizar_app(&app.id, &app.binario, &app.repo, true) {
+            Ok((msg, tam)) => {
+                let extra = tam.map(|t| format!(" ({t})")).unwrap_or_default();
+                println!("  ✔ {msg}{extra}");
+            }
+            Err(err) => {
+                eprintln!("  ✗ Error en {}: {err}", app.id);
+                fallos += 1;
+            }
+        }
+    }
+
+    if fallos == 0 {
+        println!("\nListo ({total}/{total}). Binarios instalados en ~/.local/bin/");
+        true
+    } else {
+        eprintln!("\nTerminado con {fallos} error(es) de {total}.");
+        false
+    }
+}
+
+fn cli_desinstalar(objetivos: &[String]) -> bool {
+    if objetivos.is_empty() {
+        eprintln!("Indica qué desinstalar: `termi-os remove <app>` (ej. `termi-os remove vpn`)");
+        return false;
+    }
+    let suite = suite_termi();
+    let mut ok = true;
+    for obj in objetivos {
+        match resolver_app(&suite, obj) {
+            Some(app) => match desinstalar_app(&app.binario) {
+                Ok(msg) => println!("✔ {msg}"),
+                Err(err) => {
+                    eprintln!("✗ {err}");
+                    ok = false;
+                }
+            },
+            None => {
+                eprintln!("Componente desconocido: '{obj}'");
+                ok = false;
+            }
+        }
+    }
+    ok
 }
 
 fn correr_inline(app: &mut App) -> io::Result<()> {
